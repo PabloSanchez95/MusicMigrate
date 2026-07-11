@@ -1,87 +1,91 @@
+"""Spotify API adapter."""
+
+from __future__ import annotations
+
 import os
+import logging
+from typing import Any, Callable, Mapping, Optional
 
 import spotipy
 from dotenv import load_dotenv
 from spotipy.oauth2 import SpotifyOAuth
 
+from console import cyan
 
-def get_spotipy_client():
-    load_dotenv()
-    client_id = os.getenv("SPOTIPY_CLIENT_ID")
-    client_secret = os.getenv("SPOTIPY_CLIENT_SECRET")
+LOGGER = logging.getLogger(__name__)
 
-    scopes = [
+
+class SpotifyClient:
+    """Small, injectable adapter around Spotipy."""
+
+    scopes = (
         "playlist-read-private",
         "user-library-read",
         "playlist-read-collaborative",
-    ]
-    return spotipy.Spotify(
-        auth_manager=SpotifyOAuth(
-            client_id=client_id, client_secret=client_secret, scope=scopes
-        )
     )
 
+    def __init__(
+        self,
+        client: Optional[spotipy.Spotify] = None,
+        *,
+        page_size: int = 50,
+    ) -> None:
+        if page_size <= 0:
+            raise ValueError("page_size must be positive")
+        self.page_size = page_size
+        self.client = client or self._build_client()
 
-def get_spotify_complete_library() -> list:
-    print("\033[1;36mGetting Spotify library \033[0m")
-    spotipy = get_spotipy_client()
+    @classmethod
+    def _build_client(cls) -> spotipy.Spotify:
+        load_dotenv()
+        missing = [
+            name
+            for name in (
+                "SPOTIPY_CLIENT_ID",
+                "SPOTIPY_CLIENT_SECRET",
+                "SPOTIPY_REDIRECT_URI",
+            )
+            if not os.getenv(name)
+        ]
+        if missing:
+            raise RuntimeError("Missing Spotify configuration: " + ", ".join(missing))
+        return spotipy.Spotify(auth_manager=SpotifyOAuth(scope=" ".join(cls.scopes)))
 
-    offset = 0
-    limit = 50
-    library_items = []
-
-    complete_library = []
-
-    while not offset or library_items:
-        if library_items:
-            complete_library += library_items
-
-        library = spotipy.current_user_saved_tracks(limit=limit, offset=offset)
-        library_items = library.get("items")
-        offset += limit
-
-    return complete_library
-
-
-def get_spotify_playlists():
-    print("\033[1;36mGetting Spotify playlists \033[0m")
-    spotipy = get_spotipy_client()
-
-    offset = 0
-    limit = 50
-    curr_playlist_offset = []
-
-    all_playlists = []
-
-    while not offset or curr_playlist_offset:
-        if curr_playlist_offset:
-            all_playlists += curr_playlist_offset
-
-        playlist_response = spotipy.current_user_playlists(limit=limit, offset=offset)
-        curr_playlist_offset = playlist_response.get("items")
-        offset += limit
-
-    return all_playlists
-
-
-def get_spotify_playlist_tracks(playlist_id: str, name: str):
-    print(f"\033[1;36mGetting {name} tracks \033[0m")
-    spotipy = get_spotipy_client()
-
-    offset = 0
-    limit = 50
-    curr_track_offset = []
-
-    all_tracks = []
-
-    while not offset or curr_track_offset:
-        if curr_track_offset:
-            all_tracks += curr_track_offset
-
-        playlist_tracks = spotipy.playlist_items(
-            playlist_id=playlist_id, limit=limit, offset=offset
+    def get_spotify_complete_library(self) -> list[dict[str, Any]]:
+        LOGGER.info(cyan("Getting Spotify library"))
+        return self._paginate(
+            lambda offset: self.client.current_user_saved_tracks(
+                limit=self.page_size, offset=offset
+            )
         )
-        curr_track_offset = playlist_tracks.get("items")
-        offset += limit
 
-    return all_tracks
+    def get_spotify_playlists(self) -> list[dict[str, Any]]:
+        LOGGER.info(cyan("Getting Spotify playlists"))
+        return self._paginate(
+            lambda offset: self.client.current_user_playlists(
+                limit=self.page_size, offset=offset
+            )
+        )
+
+    def get_spotify_playlist_tracks(
+        self, playlist_id: str, name: Optional[str] = None
+    ) -> list[dict[str, Any]]:
+        LOGGER.info(cyan("Getting %s tracks"), name or "Spotify playlist")
+        return self._paginate(
+            lambda offset: self.client.playlist_items(
+                playlist_id=playlist_id, limit=self.page_size, offset=offset
+            )
+        )
+
+    def _paginate(
+        self, fetch_page: Callable[[int], Mapping[str, Any]]
+    ) -> list[dict[str, Any]]:
+        items: list[dict[str, Any]] = []
+        offset = 0
+        while True:
+            response = fetch_page(offset)
+            page = list(response.get("items") or [])
+            items.extend(page)
+            if not page or not response.get("next"):
+                return items
+            offset += len(page)

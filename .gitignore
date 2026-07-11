@@ -44,4 +44,9 @@ venv.bak/
 tracklist.json
 playlists.json
 *not_found.json
+*unmigrated_tracks.json
 headers_auth.json
+oauth.json
+
+# Local exports and one-off comparison data
+apple_music/*.txt

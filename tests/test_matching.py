@@ -1,7 +1,7 @@
 from unittest import TestCase
 
+from matching import SongMatcher, clean_album, clean_artists, clean_title
 from models import SongCandidate, Track
-from youtube_music.matching import SongMatcher, clean_album, clean_artists, clean_title
 
 
 class NormalizationTests(TestCase):

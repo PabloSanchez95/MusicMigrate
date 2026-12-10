@@ -41,12 +41,12 @@ venv.bak/
 .mypy_cache/
 
 # Project data
+/apple_music/Library.xml
 tracklist.json
 playlists.json
 *not_found.json
 *unmigrated_tracks.json
 headers_auth.json
 oauth.json
-
-# Local exports and one-off comparison data
 apple_music/*.txt
+apple_music/library_tracks.json

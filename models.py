@@ -43,16 +43,31 @@ class Track:
             duration_ms=int(track.get("duration_ms") or 0),
         )
 
+    @classmethod
+    def from_apple_music_item(cls, item: Mapping[str, Any]) -> "Track":
+        raw_artists = item.get("artists") or []
+        if isinstance(raw_artists, str) or not isinstance(raw_artists, Sequence):
+            raise ValueError("Apple Music track has an invalid artists list")
+        artists = tuple(str(artist) for artist in raw_artists if artist)
+        if not item.get("title") or not artists:
+            raise ValueError("Apple Music track is missing a title or artist")
+        return cls(
+            title=str(item["title"]),
+            artists=artists,
+            album=str(item.get("album") or ""),
+            duration_ms=int(item.get("duration_ms") or 0),
+        )
+
 
 @dataclass(frozen=True)
 class SongCandidate:
-    """A YouTube Music search result that may match a source track."""
+    """A provider search result that may match a source track."""
 
     title: str
     artists: str
     album: str
     duration_seconds: int
-    video_id: str
+    service_id: str
     feedback_token: Optional[str] = None
 
 

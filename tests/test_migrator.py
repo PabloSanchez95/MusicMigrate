@@ -1,6 +1,6 @@
 from unittest import TestCase
 
-from app import SpotifyToYouTubeMusicMigrator
+from app import SpotifyToYouTubeMusicMigrator, build_parser
 
 
 class MigratorCompatibilityTests(TestCase):
@@ -27,3 +27,15 @@ class MigratorCompatibilityTests(TestCase):
         )
 
         self.assertEqual(item["track"]["duration_ms"], 181_000)
+
+
+class CommandParserTests(TestCase):
+    def test_accepts_apple_music_library_command(self):
+        arguments = build_parser().parse_args(["apple-music-library"])
+
+        self.assertEqual(arguments.command, "apple-music-library")
+
+    def test_accepts_apple_music_playlists_command(self):
+        arguments = build_parser().parse_args(["apple-music-playlists"])
+
+        self.assertEqual(arguments.command, "apple-music-playlists")

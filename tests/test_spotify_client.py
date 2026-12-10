@@ -32,6 +32,10 @@ class SpotifyClientTests(TestCase):
         self.assertEqual(candidate.service_id, "spotify-track-id")
         self.assertEqual(candidate.title, "a song")
         self.assertEqual(candidate.duration_seconds, 180)
+        self.assertEqual(candidate.spotify_recording.title, "A Song")
+        self.assertEqual(candidate.spotify_recording.artists, ("The Artist",))
+        self.assertEqual(candidate.spotify_recording.duration_ms, 180_000)
+        self.assertEqual(candidate.spotify_recording.isrc, "USAAA2000001")
 
     def test_adds_song_to_spotify_library(self):
         spotify = FakeSpotifyLibrary()
@@ -47,6 +51,34 @@ class SpotifyClientTests(TestCase):
 
         self.assertTrue(is_saved)
         self.assertEqual(spotify.checked_track_ids, ["spotify-track-id"])
+
+    def test_reads_library_recordings_across_pages(self):
+        class SavedTracks:
+            def current_user_saved_tracks(self, *, limit, offset):
+                assert limit == 1
+                return {
+                    0: {"items": [{"track": None}], "next": "next-page"},
+                    1: {
+                        "items": [
+                            {
+                                "track": {
+                                    "id": "saved-id",
+                                    "name": "Song",
+                                    "duration_ms": 180_000,
+                                    "artists": [{"name": "Artist"}],
+                                    "external_ids": {"isrc": "USAAA2000001"},
+                                }
+                            }
+                        ],
+                        "next": None,
+                    },
+                }[offset]
+
+        recordings = SpotifyClient(SavedTracks(), page_size=1).get_library_recordings()
+
+        self.assertEqual(len(recordings), 1)
+        self.assertEqual(recordings[0].track_id, "saved-id")
+        self.assertEqual(recordings[0].isrc, "USAAA2000001")
 
     def test_creates_private_spotify_playlist(self):
         spotify = FakeSpotifyPlaylists()
@@ -81,6 +113,18 @@ class SpotifyClientTests(TestCase):
             {"current-id", "legacy-id"},
         )
 
+    def test_reads_recording_details_from_playlist_items(self):
+        client = SpotifyClient(FakeSpotifyPlaylists(), page_size=3)
+
+        current, legacy = client.get_playlist_recordings("playlist-id")
+
+        self.assertEqual(current.title, "A Song - Live")
+        self.assertEqual(current.artists, ("The Artist",))
+        self.assertEqual(current.duration_ms, 181_250)
+        self.assertEqual(current.isrc, "USAAA2000002")
+        self.assertEqual(legacy.track_id, "legacy-id")
+        self.assertIsNone(legacy.isrc)
+
     def test_rejects_empty_track_id(self):
         with self.assertRaisesRegex(ValueError, "Spotify track ID"):
             SpotifyClient(FakeSpotifyLibrary()).add_song_to_library("")
@@ -100,6 +144,7 @@ class FakeSpotifySearch:
                         "artists": [{"name": "The Artist"}],
                         "album": {"name": "The Album"},
                         "duration_ms": 180_000,
+                        "external_ids": {"isrc": "USAAA2000001"},
                     }
                 ]
             }
@@ -152,7 +197,16 @@ class FakeSpotifyPlaylists:
         return {
             0: {
                 "items": [
-                    {"item": {"id": "current-id", "type": "track"}},
+                    {
+                        "item": {
+                            "id": "current-id",
+                            "type": "track",
+                            "name": "A Song - Live",
+                            "artists": [{"name": "The Artist"}],
+                            "duration_ms": 181_250,
+                            "external_ids": {"isrc": "USAAA2000002"},
+                        }
+                    },
                     {"item": {"id": "episode-id", "type": "episode"}},
                     {"item": None},
                 ],

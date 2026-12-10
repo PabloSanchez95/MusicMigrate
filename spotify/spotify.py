@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
-from typing import Any, Callable, Mapping, Optional
+from typing import Any, Callable, Iterable, Mapping, Optional
 
 import spotipy
 from dotenv import load_dotenv
@@ -12,7 +12,7 @@ from spotipy.oauth2 import SpotifyOAuth
 
 from console import cyan
 from matching import SongMatcher, clean_album, clean_artists, clean_title
-from models import PlaylistTarget, SongCandidate, Track
+from models import PlaylistTarget, SongCandidate, SpotifyRecording, Track
 
 LOGGER = logging.getLogger(__name__)
 
@@ -66,6 +66,9 @@ class SpotifyClient:
             )
         )
 
+    def get_library_recordings(self) -> list[SpotifyRecording]:
+        return self._recordings_from_items(self.get_spotify_complete_library())
+
     def get_spotify_playlists(self) -> list[dict[str, Any]]:
         LOGGER.info(cyan("Getting Spotify playlists"))
         return self._paginate(
@@ -98,15 +101,31 @@ class SpotifyClient:
         )
 
     def get_playlist_track_ids(self, playlist_id: str) -> set[str]:
-        track_ids = set()
-        for playlist_item in self.get_spotify_playlist_tracks(playlist_id):
-            track = playlist_item.get("item") or playlist_item.get("track")
+        return {
+            recording.track_id
+            for recording in self.get_playlist_recordings(playlist_id)
+        }
+
+    def get_playlist_recordings(self, playlist_id: str) -> list[SpotifyRecording]:
+        return self._recordings_from_items(
+            self.get_spotify_playlist_tracks(playlist_id)
+        )
+
+    @classmethod
+    def _recordings_from_items(
+        cls, items: Iterable[Mapping[str, Any]]
+    ) -> list[SpotifyRecording]:
+        recordings = []
+        for item in items:
+            if not isinstance(item, Mapping):
+                continue
+            track = item.get("item") or item.get("track")
             if not isinstance(track, Mapping) or track.get("type", "track") != "track":
                 continue
-            track_id = track.get("id")
-            if track_id:
-                track_ids.add(track_id)
-        return track_ids
+            recording = cls._recording_from_result(track)
+            if recording is not None:
+                recordings.append(recording)
+        return recordings
 
     def search_song(self, track: Track) -> Optional[SongCandidate]:
         for include_album in (True, False):
@@ -162,27 +181,44 @@ class SpotifyClient:
         self.client.playlist_add_items(playlist_id, [spotify_track_id])
 
     @staticmethod
-    def _candidate_from_result(result: dict[str, Any]) -> Optional[SongCandidate]:
+    def _recording_from_result(result: Mapping[str, Any]) -> Optional[SpotifyRecording]:
         spotify_id = result.get("id")
-        duration_ms = result.get("duration_ms")
-        if not spotify_id or duration_ms is None:
+        if not spotify_id:
             return None
 
-        artists = ", ".join(
-            str(artist.get("name") or "")
+        duration_ms = result.get("duration_ms")
+        external_ids = result.get("external_ids") or {}
+        isrc = external_ids.get("isrc") if isinstance(external_ids, Mapping) else None
+        artists = tuple(
+            str(artist["name"])
             for artist in result.get("artists") or []
-            if isinstance(artist, Mapping)
+            if isinstance(artist, Mapping) and artist.get("name")
         )
+        return SpotifyRecording(
+            track_id=str(spotify_id),
+            title=str(result.get("name") or ""),
+            artists=artists,
+            duration_ms=duration_ms if isinstance(duration_ms, int) else None,
+            isrc=isrc.strip().upper() or None if isinstance(isrc, str) else None,
+        )
+
+    @classmethod
+    def _candidate_from_result(cls, result: dict[str, Any]) -> Optional[SongCandidate]:
+        recording = cls._recording_from_result(result)
+        if recording is None or recording.duration_ms is None:
+            return None
+
         album = result.get("album") or {}
         if not isinstance(album, Mapping):
             album = {}
 
         return SongCandidate(
-            title=clean_title(str(result.get("name") or "")),
-            artists=clean_artists(artists),
+            title=clean_title(recording.title),
+            artists=clean_artists(", ".join(recording.artists)),
             album=clean_album(str(album.get("name") or "")),
-            duration_seconds=round(int(duration_ms) / 1000),
-            service_id=str(spotify_id),
+            duration_seconds=round(recording.duration_ms / 1000),
+            service_id=recording.track_id,
+            spotify_recording=recording,
         )
 
     def _paginate(

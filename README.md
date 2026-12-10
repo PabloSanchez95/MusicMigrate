@@ -88,6 +88,14 @@ playlist, it appends missing tracks to the existing playlist or creates a new
 private playlist. If multiple owned playlists share the name, it skips that
 playlist. Spotify may ask you to authorize playlist editing again.
 
+Library migration and updates to existing playlists skip tracks with the same
+Spotify track identifier or ISRC (International Standard Recording Code). If a
+recording code is missing, it compares the title and artists and allows up to
+two seconds of duration difference. This comparison ignores remaster labels
+and preserves labels like “Live” and “Remix”. If the track details match but
+both recording codes differ, the corresponding unmigrated-tracks report lists
+the conflict for review.
+
 Maintenance commands are destructive and require confirmation:
 
 ```sh

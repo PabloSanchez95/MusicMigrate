@@ -10,7 +10,14 @@ from pathlib import Path
 from typing import Any, Optional
 
 from console import cyan
-from models import MigrationReport, PlaylistTarget, Track, UnmigratedTrack
+from models import (
+    MigrationReport,
+    PlaylistTarget,
+    SpotifyRecording,
+    Track,
+    UnmigratedTrack,
+)
+from spotify.recording import RecordingIndex
 from spotify.spotify import SpotifyClient
 
 LOGGER = logging.getLogger(__name__)
@@ -47,7 +54,12 @@ class AppleMusicToSpotifyMigrator:
             raise ValueError(
                 f"Apple Music export has no Library track list: {self.library_file}"
             )
-        report = self._migrate_tracks(apple_music_library)
+        report = self._migrate_tracks(
+            apple_music_library,
+            existing_recordings=RecordingIndex(
+                self.spotify_client.get_library_recordings()
+            ),
+        )
         self._write_unmigrated_tracks(report.unmigrated_tracks)
         return report
 
@@ -92,19 +104,21 @@ class AppleMusicToSpotifyMigrator:
                 continue
 
             try:
-                existing_track_ids = None
+                existing_recordings = None
                 if destination_playlist is None:
                     playlist_id = self.spotify_client.create_playlist(playlist_name)
                     destination_playlist = PlaylistTarget(playlist_name, playlist_id)
                     spotify_playlists_by_name[name_key] = [destination_playlist]
                 else:
-                    existing_track_ids = self.spotify_client.get_playlist_track_ids(
-                        destination_playlist.playlist_id
+                    existing_recordings = RecordingIndex(
+                        self.spotify_client.get_playlist_recordings(
+                            destination_playlist.playlist_id
+                        )
                     )
                 report = self._migrate_tracks(
                     apple_music_tracks,
                     destination_playlist=destination_playlist,
-                    existing_track_ids=existing_track_ids,
+                    existing_recordings=existing_recordings,
                 )
             except Exception:
                 LOGGER.exception("Could not migrate playlist %s", playlist_name)
@@ -158,7 +172,7 @@ class AppleMusicToSpotifyMigrator:
         apple_music_track_items: Iterable[Mapping[str, Any]],
         *,
         destination_playlist: Optional[PlaylistTarget] = None,
-        existing_track_ids: Optional[set[str]] = None,
+        existing_recordings: Optional[RecordingIndex] = None,
     ) -> MigrationReport:
         LOGGER.info(cyan("Migrating songs"))
         apple_music_track_list = list(apple_music_track_items)
@@ -182,27 +196,30 @@ class AppleMusicToSpotifyMigrator:
                 candidate = self.spotify_client.search_song(track)
                 if candidate is None:
                     raise LookupError("No matching Spotify song found")
-                if destination_playlist is not None:
-                    if (
-                        existing_track_ids is not None
-                        and candidate.service_id in existing_track_ids
-                    ):
+                recording = candidate.spotify_recording or SpotifyRecording(
+                    candidate.service_id
+                )
+                if existing_recordings is not None:
+                    already_present, conflict = existing_recordings.check(recording)
+                    if conflict:
+                        LOGGER.warning("%s: %s", track.title, conflict)
+                        unmigrated_tracks.append(UnmigratedTrack(track, conflict))
+                        continue
+                    if already_present:
+                        destination = "the Spotify library"
+                        if destination_playlist is not None:
+                            destination = (
+                                f"Spotify playlist {destination_playlist.name!r}"
+                            )
                         LOGGER.info(
-                            cyan("%s is already in Spotify playlist %r"),
-                            track.title,
-                            destination_playlist.name,
+                            cyan("%s is already in %s"), track.title, destination
                         )
                         continue
+
+                if destination_playlist is not None:
                     self.spotify_client.add_song_to_playlist(
                         destination_playlist.playlist_id, candidate.service_id
                     )
-                    if existing_track_ids is not None:
-                        existing_track_ids.add(candidate.service_id)
-                elif self.spotify_client.is_song_in_library(candidate.service_id):
-                    LOGGER.info(
-                        cyan("%s is already in the Spotify library"), track.title
-                    )
-                    continue
                 else:
                     confirmation = self.confirmation_prompt(
                         f"{progress_percentage}% - Add {track.title} "
@@ -228,6 +245,8 @@ class AppleMusicToSpotifyMigrator:
                 )
                 continue
 
+            if existing_recordings is not None:
+                existing_recordings.add(recording)
             migrated += 1
             LOGGER.info(
                 "%d%% - %s by %s",

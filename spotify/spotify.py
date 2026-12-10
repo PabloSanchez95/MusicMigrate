@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import os
 import logging
+import os
 from typing import Any, Callable, Mapping, Optional
 
 import spotipy
@@ -11,6 +11,8 @@ from dotenv import load_dotenv
 from spotipy.oauth2 import SpotifyOAuth
 
 from console import cyan
+from matching import SongMatcher, clean_album, clean_artists, clean_title
+from models import SongCandidate, Track
 
 LOGGER = logging.getLogger(__name__)
 
@@ -21,7 +23,9 @@ class SpotifyClient:
     scopes = (
         "playlist-read-private",
         "user-library-read",
+        "user-library-modify",
         "playlist-read-collaborative",
+        "playlist-modify-private",
     )
 
     def __init__(
@@ -29,11 +33,13 @@ class SpotifyClient:
         client: Optional[spotipy.Spotify] = None,
         *,
         page_size: int = 50,
+        matcher: Optional[SongMatcher] = None,
     ) -> None:
         if page_size <= 0:
             raise ValueError("page_size must be positive")
         self.page_size = page_size
-        self.client = client or self._build_client()
+        self.client = client if client is not None else self._build_client()
+        self.matcher = matcher if matcher is not None else SongMatcher()
 
     @classmethod
     def _build_client(cls) -> spotipy.Spotify:
@@ -75,6 +81,88 @@ class SpotifyClient:
             lambda offset: self.client.playlist_items(
                 playlist_id=playlist_id, limit=self.page_size, offset=offset
             )
+        )
+
+    def search_song(self, track: Track) -> Optional[SongCandidate]:
+        for include_album in (True, False):
+            query_parts = [clean_title(track.title), ", ".join(track.artists)]
+            album = clean_album(track.album)
+            if include_album and album:
+                query_parts.append(album.split()[0])
+
+            response = self.client.search(
+                q=" ".join(query_parts), type="track", limit=10
+            )
+            tracks = response.get("tracks") or {}
+            if not isinstance(tracks, Mapping):
+                continue
+            results = tracks.get("items") or []
+            candidates = [
+                candidate
+                for result in results
+                if (candidate := self._candidate_from_result(result)) is not None
+            ]
+            match = self.matcher.select(track, candidates)
+            if match is not None:
+                return match
+        return None
+
+    def add_song_to_library(self, spotify_track_id: str) -> None:
+        if not spotify_track_id:
+            raise ValueError("A Spotify track ID is required to add a library song")
+        self.client.current_user_saved_tracks_add([spotify_track_id])
+
+    def is_song_in_library(self, spotify_track_id: str) -> bool:
+        if not spotify_track_id:
+            raise ValueError("A Spotify track ID is required to check the library")
+        saved_statuses = self.client.current_user_saved_tracks_contains(
+            [spotify_track_id]
+        )
+        return bool(saved_statuses and saved_statuses[0])
+
+    def create_playlist(self, name: str, description: str = "") -> str:
+        current_user = self.client.current_user()
+        user_id = current_user.get("id")
+        if not user_id:
+            raise RuntimeError("Spotify did not return the current user ID")
+        playlist = self.client.user_playlist_create(
+            user=str(user_id),
+            name=name,
+            public=False,
+            description=description,
+        )
+        playlist_id = playlist.get("id")
+        if not playlist_id:
+            raise RuntimeError(f"Spotify did not create playlist {name!r}")
+        return str(playlist_id)
+
+    def add_song_to_playlist(self, playlist_id: str, spotify_track_id: str) -> None:
+        if not playlist_id or not spotify_track_id:
+            raise ValueError("A playlist ID and Spotify track ID are required")
+        self.client.playlist_add_items(playlist_id, [spotify_track_id])
+
+    @staticmethod
+    def _candidate_from_result(result: dict[str, Any]) -> Optional[SongCandidate]:
+        spotify_id = result.get("id")
+        duration_ms = result.get("duration_ms")
+        if not spotify_id or duration_ms is None:
+            return None
+
+        artists = ", ".join(
+            str(artist.get("name") or "")
+            for artist in result.get("artists") or []
+            if isinstance(artist, Mapping)
+        )
+        album = result.get("album") or {}
+        if not isinstance(album, Mapping):
+            album = {}
+
+        return SongCandidate(
+            title=clean_title(str(result.get("name") or "")),
+            artists=clean_artists(artists),
+            album=clean_album(str(album.get("name") or "")),
+            duration_seconds=round(int(duration_ms) / 1000),
+            service_id=str(spotify_id),
         )
 
     def _paginate(

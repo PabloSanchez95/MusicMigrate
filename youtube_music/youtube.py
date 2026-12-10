@@ -7,14 +7,17 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Optional
 
-from ytmusicapi import YTMusic
+from dotenv import load_dotenv
+from ytmusicapi import OAuthCredentials, YTMusic
+import os
 
 from console import cyan
+from matching import SongMatcher, clean_album, clean_artists, clean_title
 from models import SongCandidate, Track
-from youtube_music.matching import SongMatcher, clean_album, clean_artists, clean_title
 
 DEFAULT_AUTH_FILE = Path(__file__).with_name("oauth.json")
 LOGGER = logging.getLogger(__name__)
+load_dotenv()
 
 
 class YoutubeMusicClient:
@@ -24,15 +27,26 @@ class YoutubeMusicClient:
         self,
         client: Optional[YTMusic] = None,
         *,
-        auth_file: Path = DEFAULT_AUTH_FILE,
+        auth_file_path: Path = DEFAULT_AUTH_FILE,
         matcher: Optional[SongMatcher] = None,
     ) -> None:
-        if client is None and not auth_file.exists():
+        if client is None and not auth_file_path.exists():
             raise RuntimeError(
-                f"YouTube Music auth file not found: {auth_file}. "
+                f"YouTube Music auth file not found: {auth_file_path}. "
                 "See the README setup steps."
             )
-        self.client = client if client is not None else YTMusic(str(auth_file))
+
+        self.client = (
+            client
+            if client is not None
+            else YTMusic(
+                str(auth_file_path),
+                oauth_credentials=OAuthCredentials(
+                    client_id=os.getenv("YTMUSIC_CLIENT_ID"),
+                    client_secret=os.getenv("YTMUSIC_SECRET"),
+                ),
+            )
+        )
         self.matcher = matcher if matcher is not None else SongMatcher()
 
     def search_song(self, track: Track) -> Optional[SongCandidate]:
@@ -77,7 +91,7 @@ class YoutubeMusicClient:
             artists=clean_artists(artists),
             album=clean_album(str(album.get("name") or "")),
             duration_seconds=int(duration),
-            video_id=str(video_id),
+            service_id=str(video_id),
             feedback_token=feedback_tokens.get("add"),
         )
 

@@ -1,4 +1,4 @@
-"""Normalization and deterministic song-matching rules."""
+"""Provider-neutral normalization and deterministic song-matching rules."""
 
 from __future__ import annotations
 

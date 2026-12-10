@@ -31,6 +31,29 @@ Follow the
 and save the generated token as `youtube_music/oauth.json`. Authentication files
 are intentionally ignored by Git.
 
+### Apple Music to Spotify setup
+
+Provide your own `Library.xml` export in the `apple_music/` folder before
+migrating your Apple Music library to Spotify.
+
+1. In the Music app on your Mac, choose **File → Library → Export Library**.
+   Save the export as `apple_music/Library.xml`.
+   [Apple's export instructions](https://support.apple.com/en-ie/guide/music/-mus27cd5060f/mac)
+2. From the repository root, generate `apple_music/library_tracks.json`.
+
+   ```sh
+   make run COMMAND=export-apple-music
+   ```
+
+3. From the repository root, migrate your library to Spotify.
+
+   ```sh
+   make run COMMAND=apple-music-library
+   ```
+
+The migration reads `apple_music/library_tracks.json`. Git ignores the original
+export and the converted file.
+
 ## Usage
 
 The command is explicit about what will be changed; invoking `app.py` without a
@@ -45,7 +68,19 @@ venv/bin/python app.py --verbose playlists
 
 # Retry songs from a generated report
 venv/bin/python app.py --verbose retry youtube_music/unmigrated_tracks.json
+
+# Exercise Spotify search with the hardcoded test track
+venv/bin/python app.py test-spotify-search
+
+# Migrate tracks under Library in the Apple Music JSON export
+venv/bin/python app.py apple-music-library
+
+# Migrate every playlist in the Apple Music JSON export
+venv/bin/python app.py apple-music-playlists
 ```
+
+Apple Music tracks that cannot be migrated are written to
+`spotify/apple_music_unmigrated_tracks.json`.
 
 Maintenance commands are destructive and require confirmation:
 
@@ -67,5 +102,5 @@ make test    # Run the unit tests
 
 The main responsibilities are separated into domain models (`models.py`), API
 adapters (`spotify/spotify.py` and `youtube_music/youtube.py`), deterministic
-matching rules (`youtube_music/matching.py`), and orchestration (`app.py`). API
+matching rules (`matching.py`), and orchestration (`app.py`). API
 clients can be injected, so behavior can be tested without live accounts.

@@ -9,6 +9,12 @@ import re
 from pathlib import Path
 from typing import Any, Iterable, Optional
 
+from apple_music.export_library import (
+    DEFAULT_DESTINATION,
+    DEFAULT_SOURCE,
+    export_tracks,
+)
+from apple_music.migrator import AppleMusicToSpotifyMigrator
 from console import cyan
 from models import (
     MigrationReport,
@@ -175,7 +181,7 @@ class SpotifyToYouTubeMusicMigrator:
     ) -> None:
         if destination_playlist is not None:
             self.youtube_music.add_song_to_playlist(
-                destination_playlist.playlist_id, candidate.video_id
+                destination_playlist.playlist_id, candidate.service_id
             )
             return
         if not candidate.feedback_token:
@@ -239,13 +245,9 @@ class SpotifyToYouTubeMusicMigrator:
             file.write("\n")
 
 
-# Backwards-compatible name from the in-progress class refactor.
-StoYMigration = SpotifyToYouTubeMusicMigrator
-
-
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Migrate Spotify music to YouTube Music."
+        description="Migrate music between supported services."
     )
     parser.add_argument(
         "--verbose", action="store_true", help="Show detailed progress information."
@@ -253,6 +255,18 @@ def build_parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("library", help="Migrate saved Spotify songs.")
     commands.add_parser("playlists", help="Migrate all Spotify playlists.")
+    commands.add_parser(
+        "export-apple-music",
+        help="Convert apple_music/Library.xml for Apple Music migration.",
+    )
+    commands.add_parser(
+        "apple-music-library",
+        help="Migrate exported Apple Music library tracks to Spotify.",
+    )
+    commands.add_parser(
+        "apple-music-playlists",
+        help="Migrate exported Apple Music playlists to Spotify.",
+    )
     retry = commands.add_parser(
         "retry", help="Retry a generated unmigrated-tracks report."
     )
@@ -278,6 +292,26 @@ def main() -> int:
         level=logging.DEBUG if args.verbose else logging.INFO,
         format="%(levelname)s: %(message)s",
     )
+    if args.command == "export-apple-music":
+        library_track_count, playlist_count = export_tracks(
+            DEFAULT_SOURCE, DEFAULT_DESTINATION
+        )
+        LOGGER.info(
+            "Exported %d library tracks and %d playlists to %s",
+            library_track_count,
+            playlist_count,
+            DEFAULT_DESTINATION,
+        )
+        return 0
+    if args.command == "apple-music-library":
+        report = AppleMusicToSpotifyMigrator().migrate_library()
+        LOGGER.warning("Migrated %d/%d songs", report.migrated, report.processed)
+        return 0
+    if args.command == "apple-music-playlists":
+        reports = AppleMusicToSpotifyMigrator().migrate_playlists()
+        LOGGER.warning("Migrated %d playlists", len(reports))
+        return 0
+
     if args.command in {"clean-library", "delete-playlists"}:
         if not args.yes:
             raise SystemExit("Refusing destructive action without --yes")

@@ -60,6 +60,15 @@ class Track:
 
 
 @dataclass(frozen=True)
+class SpotifyRecording:
+    track_id: str
+    title: str = ""
+    artists: tuple[str, ...] = ()
+    duration_ms: Optional[int] = None
+    isrc: Optional[str] = None
+
+
+@dataclass(frozen=True)
 class SongCandidate:
     """A provider search result that may match a source track."""
 
@@ -69,6 +78,7 @@ class SongCandidate:
     duration_seconds: int
     service_id: str
     feedback_token: Optional[str] = None
+    spotify_recording: Optional[SpotifyRecording] = None
 
 
 @dataclass(frozen=True)

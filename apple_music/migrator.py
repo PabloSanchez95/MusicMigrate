@@ -53,6 +53,11 @@ class AppleMusicToSpotifyMigrator:
 
     def migrate_playlists(self) -> list[MigrationReport]:
         collections = self._read_collections()
+        spotify_playlists_by_name: dict[str, list[PlaylistTarget]] = {}
+        for playlist in self.spotify_client.get_owned_playlists():
+            name_key = playlist.name.strip().casefold()
+            spotify_playlists_by_name.setdefault(name_key, []).append(playlist)
+
         reports = []
         for playlist_name, apple_music_tracks in collections.items():
             if playlist_name == "Library":
@@ -63,21 +68,43 @@ class AppleMusicToSpotifyMigrator:
                 )
                 continue
 
-            confirmation = self.confirmation_prompt(
-                f"Create Spotify playlist {playlist_name!r}? [y/N]: "
-            )
+            name_key = playlist_name.strip().casefold()
+            matching_playlists = spotify_playlists_by_name.get(name_key, [])
+            if len(matching_playlists) > 1:
+                LOGGER.warning(
+                    "Multiple Spotify playlists match %r. Skipping.", playlist_name
+                )
+                continue
+
+            if matching_playlists:
+                destination_playlist = matching_playlists[0]
+                destination_name = destination_playlist.name.strip()
+                prompt = (
+                    f"Spotify playlist {destination_name!r} already exists. "
+                    "Add missing tracks? [y/N]: "
+                )
+            else:
+                destination_playlist = None
+                prompt = f"Create Spotify playlist {playlist_name!r}? [y/N]: "
+            confirmation = self.confirmation_prompt(prompt)
             if confirmation.strip().casefold() not in {"y", "yes"}:
                 LOGGER.info("Skipped playlist %s", playlist_name)
                 continue
 
             try:
-                playlist_id = self.spotify_client.create_playlist(playlist_name)
-                destination_playlist = PlaylistTarget(
-                    name=playlist_name, playlist_id=playlist_id
-                )
+                existing_track_ids = None
+                if destination_playlist is None:
+                    playlist_id = self.spotify_client.create_playlist(playlist_name)
+                    destination_playlist = PlaylistTarget(playlist_name, playlist_id)
+                    spotify_playlists_by_name[name_key] = [destination_playlist]
+                else:
+                    existing_track_ids = self.spotify_client.get_playlist_track_ids(
+                        destination_playlist.playlist_id
+                    )
                 report = self._migrate_tracks(
                     apple_music_tracks,
                     destination_playlist=destination_playlist,
+                    existing_track_ids=existing_track_ids,
                 )
             except Exception:
                 LOGGER.exception("Could not migrate playlist %s", playlist_name)
@@ -131,6 +158,7 @@ class AppleMusicToSpotifyMigrator:
         apple_music_track_items: Iterable[Mapping[str, Any]],
         *,
         destination_playlist: Optional[PlaylistTarget] = None,
+        existing_track_ids: Optional[set[str]] = None,
     ) -> MigrationReport:
         LOGGER.info(cyan("Migrating songs"))
         apple_music_track_list = list(apple_music_track_items)
@@ -155,9 +183,21 @@ class AppleMusicToSpotifyMigrator:
                 if candidate is None:
                     raise LookupError("No matching Spotify song found")
                 if destination_playlist is not None:
+                    if (
+                        existing_track_ids is not None
+                        and candidate.service_id in existing_track_ids
+                    ):
+                        LOGGER.info(
+                            cyan("%s is already in Spotify playlist %r"),
+                            track.title,
+                            destination_playlist.name,
+                        )
+                        continue
                     self.spotify_client.add_song_to_playlist(
                         destination_playlist.playlist_id, candidate.service_id
                     )
+                    if existing_track_ids is not None:
+                        existing_track_ids.add(candidate.service_id)
                 elif self.spotify_client.is_song_in_library(candidate.service_id):
                     LOGGER.info(
                         cyan("%s is already in the Spotify library"), track.title

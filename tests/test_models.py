@@ -24,6 +24,20 @@ class TrackTests(TestCase):
         with self.assertRaisesRegex(ValueError, "available track"):
             Track.from_spotify_item({"track": None})
 
+    def test_builds_track_from_current_spotify_playlist_item(self):
+        item = {
+            "item": {
+                "name": "Song",
+                "artists": [{"name": "Artist"}],
+                "album": {"name": "Album"},
+                "duration_ms": 180_000,
+            }
+        }
+
+        self.assertEqual(
+            Track.from_spotify_item(item), Track("Song", ("Artist",), "Album", 180_000)
+        )
+
     def test_builds_track_from_apple_music_export_item(self):
         track = Track.from_apple_music_item(
             {

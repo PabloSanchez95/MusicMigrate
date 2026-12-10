@@ -12,7 +12,7 @@ from spotipy.oauth2 import SpotifyOAuth
 
 from console import cyan
 from matching import SongMatcher, clean_album, clean_artists, clean_title
-from models import SongCandidate, Track
+from models import PlaylistTarget, SongCandidate, Track
 
 LOGGER = logging.getLogger(__name__)
 
@@ -26,6 +26,7 @@ class SpotifyClient:
         "user-library-modify",
         "playlist-read-collaborative",
         "playlist-modify-private",
+        "playlist-modify-public",
     )
 
     def __init__(
@@ -73,6 +74,19 @@ class SpotifyClient:
             )
         )
 
+    def get_owned_playlists(self) -> list[PlaylistTarget]:
+        user_id = self.client.current_user().get("id")
+        if not user_id:
+            raise RuntimeError("Spotify did not return the current user ID")
+
+        owned_playlists = []
+        for playlist in self.get_spotify_playlists():
+            owner = playlist.get("owner") or {}
+            name, playlist_id = playlist.get("name"), playlist.get("id")
+            if owner.get("id") == user_id and name and playlist_id:
+                owned_playlists.append(PlaylistTarget(name, playlist_id))
+        return owned_playlists
+
     def get_spotify_playlist_tracks(
         self, playlist_id: str, name: Optional[str] = None
     ) -> list[dict[str, Any]]:
@@ -82,6 +96,17 @@ class SpotifyClient:
                 playlist_id=playlist_id, limit=self.page_size, offset=offset
             )
         )
+
+    def get_playlist_track_ids(self, playlist_id: str) -> set[str]:
+        track_ids = set()
+        for playlist_item in self.get_spotify_playlist_tracks(playlist_id):
+            track = playlist_item.get("item") or playlist_item.get("track")
+            if not isinstance(track, Mapping) or track.get("type", "track") != "track":
+                continue
+            track_id = track.get("id")
+            if track_id:
+                track_ids.add(track_id)
+        return track_ids
 
     def search_song(self, track: Track) -> Optional[SongCandidate]:
         for include_album in (True, False):
@@ -121,12 +146,7 @@ class SpotifyClient:
         return bool(saved_statuses and saved_statuses[0])
 
     def create_playlist(self, name: str, description: str = "") -> str:
-        current_user = self.client.current_user()
-        user_id = current_user.get("id")
-        if not user_id:
-            raise RuntimeError("Spotify did not return the current user ID")
-        playlist = self.client.user_playlist_create(
-            user=str(user_id),
+        playlist = self.client.current_user_playlist_create(
             name=name,
             public=False,
             description=description,

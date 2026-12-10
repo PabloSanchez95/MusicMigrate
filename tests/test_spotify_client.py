@@ -1,6 +1,6 @@
 from unittest import TestCase
 
-from models import Track
+from models import PlaylistTarget, Track
 from spotify.spotify import SpotifyClient
 
 
@@ -62,7 +62,24 @@ class SpotifyClientTests(TestCase):
 
         SpotifyClient(spotify).add_song_to_playlist("playlist-id", "spotify-track-id")
 
-        self.assertEqual(spotify.playlist_items, ("playlist-id", ["spotify-track-id"]))
+        self.assertEqual(
+            spotify.added_playlist_items, ("playlist-id", ["spotify-track-id"])
+        )
+
+    def test_lists_only_owned_playlists_across_pages(self):
+        client = SpotifyClient(FakeSpotifyPlaylists(), page_size=1)
+
+        self.assertEqual(
+            client.get_owned_playlists(), [PlaylistTarget("Owned", "owned-id")]
+        )
+
+    def test_reads_track_ids_from_current_and_legacy_playlist_items(self):
+        client = SpotifyClient(FakeSpotifyPlaylists(), page_size=3)
+
+        self.assertEqual(
+            client.get_playlist_track_ids("playlist-id"),
+            {"current-id", "legacy-id"},
+        )
 
     def test_rejects_empty_track_id(self):
         with self.assertRaisesRegex(ValueError, "Spotify track ID"):
@@ -105,9 +122,44 @@ class FakeSpotifyPlaylists:
     def current_user(self):
         return {"id": "user-id"}
 
-    def user_playlist_create(self, **playlist):
+    def current_user_playlist_create(self, **playlist):
         self.created_playlist = playlist
         return {"id": "playlist-id"}
 
     def playlist_add_items(self, playlist_id, track_ids):
-        self.playlist_items = (playlist_id, track_ids)
+        self.added_playlist_items = (playlist_id, track_ids)
+
+    def current_user_playlists(self, *, limit, offset):
+        assert limit == 1
+        return {
+            0: {
+                "items": [
+                    {"id": "other-id", "name": "Owned", "owner": {"id": "other"}}
+                ],
+                "next": "next-page",
+            },
+            1: {
+                "items": [
+                    {"id": "owned-id", "name": "Owned", "owner": {"id": "user-id"}}
+                ],
+                "next": None,
+            },
+        }[offset]
+
+    def playlist_items(self, *, playlist_id, limit, offset):
+        assert playlist_id == "playlist-id"
+        assert limit == 3
+        return {
+            0: {
+                "items": [
+                    {"item": {"id": "current-id", "type": "track"}},
+                    {"item": {"id": "episode-id", "type": "episode"}},
+                    {"item": None},
+                ],
+                "next": "next-page",
+            },
+            3: {
+                "items": [{"track": {"id": "legacy-id", "type": "track"}}],
+                "next": None,
+            },
+        }[offset]

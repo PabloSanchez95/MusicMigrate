@@ -21,7 +21,7 @@ class Track:
 
     @classmethod
     def from_spotify_item(cls, item: Mapping[str, Any]) -> "Track":
-        track = item.get("track")
+        track = item.get("track") or item.get("item")
         if not isinstance(track, Mapping):
             raise ValueError("Spotify item does not contain an available track")
 

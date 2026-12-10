@@ -76,11 +76,17 @@ venv/bin/python app.py test-spotify-search
 venv/bin/python app.py apple-music-library
 
 # Migrate every playlist in the Apple Music JSON export
-venv/bin/python app.py apple-music-playlists
+make run COMMAND=apple-music-playlists
 ```
 
 Apple Music tracks that cannot be migrated are written to
 `spotify/apple_music_unmigrated_tracks.json`.
+
+Playlist migration checks the Spotify playlists you own for a name match,
+ignoring capitalization and surrounding spaces. After one confirmation per
+playlist, it appends missing tracks to the existing playlist or creates a new
+private playlist. If multiple owned playlists share the name, it skips that
+playlist. Spotify may ask you to authorize playlist editing again.
 
 Maintenance commands are destructive and require confirmation:
 
@@ -104,3 +110,7 @@ The main responsibilities are separated into domain models (`models.py`), API
 adapters (`spotify/spotify.py` and `youtube_music/youtube.py`), deterministic
 matching rules (`matching.py`), and orchestration (`app.py`). API
 clients can be injected, so behavior can be tested without live accounts.
+
+Spotipy 2.26 or newer uses Spotify’s current playlist item routes and supports
+creating playlists for the authenticated user. Playlist items may wrap a song
+under `item` or the older `track` key. [Spotify’s playlist changes](https://developer.spotify.com/documentation/web-api/references/changes/february-2026)
